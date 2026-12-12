@@ -1,0 +1,116 @@
+# AJ Hub Trader
+
+Ein Bot, der jeden Handelstag eine Liste von Aktien und ETFs prüft und dir bei
+**Kauf- oder Verkaufssignalen eine Push-Nachricht aufs Handy** schickt.
+Auf Wunsch handelt er die Signale zusätzlich mit **Spielgeld** (Alpaca-Papierkonto),
+damit du siehst, wie sich die Strategie in der Praxis schlägt.
+
+> **Wichtig:** Der Bot handelt nie mit echtem Geld. Das Spielgeld-Modul ist fest
+> auf das Papierkonto eingestellt. Echte Orders gibst du selbst in der ING-App auf.
+> Die Signale sind automatisch erzeugt und keine Anlageberatung.
+
+## Strategie
+
+Gleitende Durchschnitte (SMA 50/200):
+
+- **KAUFEN**, wenn der 50-Tage-Durchschnitt über den 200-Tage-Durchschnitt steigt
+- **VERKAUFEN**, wenn er wieder darunter fällt
+
+Die Strategie ist einfach und bekannt. Meist bringt sie weniger Rendite als
+Kaufen & Halten, kann aber große Abstürze teilweise vermeiden. Der Backtest zeigt
+dir das für jeden Wert.
+
+## Woher die Kurse kommen
+
+Tägliche Schlusskurse (bereinigt um Splits und Dividenden), bei jedem Lauf frisch:
+
+- **Alpaca** (offizielle Marktdaten-Schnittstelle), sobald in `[spielgeld]` Schlüssel stehen.
+  Der Gratis-Zugang reicht; die Schlüssel werden auch genutzt, wenn der Spielgeld-Handel aus ist.
+- **Yahoo Finance** als Ersatz: für Werte, die Alpaca nicht kennt (z. B. `EUNL.DE`), oder wenn
+  Alpaca nicht antwortet. Wechselt ein Wert die Quelle, kommt einmal eine Nachricht.
+
+Einstellbar in `config.toml` unter `[daten]` mit `quelle = "auto" | "alpaca" | "yahoo"`.
+`python run.py status` zeigt je Wert, woher die Kurse kamen.
+
+## Einrichtung auf dem Server (server.ajaction.cloud)
+
+Du brauchst Python 3.11 oder neuer.
+
+```bash
+# 1. Ordner auf den Server kopieren, dann:
+cd aj-hub-trader
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# 2. Einstellungen anlegen
+cp config.example.toml config.toml
+nano config.toml
+```
+
+### Nachrichten aufs Handy (ntfy)
+
+1. Lade die App **ntfy** auf dein Handy (kostenlos, für Android und iPhone).
+2. Tippe auf „+“ und abonniere ein Thema mit einem schwer zu erratenden Namen,
+   z. B. `ajhub-trader-x7k29q`. Jeder, der den Namen kennt, kann mitlesen.
+3. Trage genau diesen Namen in `config.toml` bei `ntfy_thema` ein.
+4. Teste die Verbindung: `python run.py testnachricht`
+
+### Spielgeld-Konto (optional)
+
+1. Lege unter https://alpaca.markets kostenlos ein Konto an. Für das
+   Papierkonto ist keine Einzahlung nötig.
+2. Wechsle im Dashboard zu **Paper Trading** und erzeuge unter **API Keys** einen
+   Schlüssel.
+3. Trage `api_key` und `api_secret` in `config.toml` ein und setze `aktiv = true`.
+
+Ohne Spielgeld-Konto funktioniert der Bot trotzdem und schickt dir nur die Signale.
+
+Orders laufen abends nach Börsenschluss auf und werden am nächsten Handelstag zur
+Eröffnung ausgeführt. Der Bot merkt sich jede Order (in `state.json`) und meldet beim
+nächsten Lauf „Spielgeld: Order ausgeführt“ mit Stückzahl, Kurs und Uhrzeit, oder als
+Problem, wenn sie abgelehnt, storniert oder nach 10 Tagen immer noch offen ist.
+
+## Benutzung
+
+```bash
+python run.py backtest       # Wie hätte die Strategie die letzten Jahre abgeschnitten?
+python run.py status         # Aktueller Stand aller Werte
+python run.py check          # Täglicher Lauf (Signale + Nachricht + Spielgeld)
+python run.py testnachricht  # Testnachricht aufs Handy
+```
+
+Beim **ersten** `check` merkt sich der Bot nur den Ausgangsstand und meldet ihn.
+Danach meldet er sich nur, wenn sich bei einem Wert etwas ändert. Fällt ein Lauf
+aus, geht kein Signal verloren.
+
+## Automatisch jeden Abend laufen lassen
+
+Die US-Börse schließt um 22:00 Uhr deutscher Zeit. Mit einem Lauf um 22:30 Uhr
+von Montag bis Freitag sind die Tageskurse dann fertig.
+
+```bash
+crontab -e
+```
+
+Füge diese Zeile ein und passe den Pfad an:
+
+```
+30 22 * * 1-5  cd /home/DEINNAME/aj-hub-trader && .venv/bin/python run.py check >> trader.log 2>&1
+```
+
+Achte darauf, dass dein Server auf die Zeitzone Europe/Berlin eingestellt ist
+(`timedatectl`). Sonst musst du die Uhrzeit umrechnen.
+
+## Dateien
+
+| Datei | Inhalt |
+|---|---|
+| `run.py` | Startpunkt mit allen Befehlen |
+| `config.toml` | Deine Einstellungen (geheim halten!) |
+| `state.json` | Letzter Stand je Wert (legt der Bot selbst an) |
+| `trader/strategy.py` | Die Handelsregeln |
+| `trader/backtest.py` | Der Test mit historischen Kursen |
+| `trader/paper.py` | Der Spielgeld-Handel (nur Papierkonto) |
+| `trader/notify.py` | Die Push-Nachrichten |
+| `tests/` | Automatische Tests (`python -m pytest`) |

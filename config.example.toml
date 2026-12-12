@@ -1,0 +1,39 @@
+# AJ Hub Trader – Einstellungen
+# Kopiere diese Datei nach config.toml und trage deine Werte ein.
+# config.toml niemals öffentlich teilen (enthält Zugangsschlüssel)!
+
+[strategie]
+# Aktien/ETFs, die beobachtet werden (US-Kürzel, auch bei der ING handelbar)
+watchlist = ["SPY", "QQQ", "AAPL", "MSFT", "NVDA", "AMZN"]
+sma_kurz = 50      # schneller gleitender Durchschnitt (Tage)
+sma_lang = 200     # langsamer gleitender Durchschnitt (Tage)
+historie = "5y"    # wie viele Jahre Kurse geladen werden
+gebuehr_prozent = 0.25  # Kosten pro Kauf/Verkauf im Backtest
+
+[daten]
+# Woher die Tageskurse kommen:
+#   "auto"   Alpaca, sobald unten in [spielgeld] Schlüssel stehen, sonst Yahoo (Standard)
+#   "alpaca" nur mit Schlüsseln; bei Störung oder unbekanntem Wert springt Yahoo ein
+#   "yahoo"  nur Yahoo Finance (inoffiziell, kennt auch europäische Werte wie EUNL.DE)
+# Die Schlüssel werden für Kurse auch genutzt, wenn der Spielgeld-Handel aus ist.
+quelle = "auto"
+
+[nachrichten]
+# Push-Nachrichten über ntfy.sh (kostenlos, kein Konto nötig):
+# 1. App "ntfy" aufs Handy laden
+# 2. Ein schwer zu erratendes Thema abonnieren, z. B. "ajhub-trader-x7k29q"
+# 3. Genau dieses Thema hier eintragen
+ntfy_thema = "ajhub-trader-HIER-EIGENES-THEMA"
+ntfy_server = "https://ntfy.sh"
+# true = auch eine Nachricht schicken, wenn es keine neuen Signale gibt
+tagesbericht = false
+
+[spielgeld]
+# Alpaca-Papierkonto (Spielgeld). Schlüssel unter https://app.alpaca.markets
+# -> Paper Trading -> API Keys. Leer lassen = nur Signale, kein Spielgeld-Handel.
+aktiv = false
+api_key = ""
+api_secret = ""
+# Sicherheitsgrenzen
+max_betrag_pro_kauf = 1000.0   # US-Dollar pro Kauf
+max_positionen = 5             # höchstens so viele Aktien gleichzeitig
