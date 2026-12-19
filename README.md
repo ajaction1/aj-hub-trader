@@ -71,6 +71,11 @@ Eröffnung ausgeführt. Der Bot merkt sich jede Order (in `state.json`) und meld
 nächsten Lauf „Spielgeld: Order ausgeführt“ mit Stückzahl, Kurs und Uhrzeit, oder als
 Problem, wenn sie abgelehnt, storniert oder nach 10 Tagen immer noch offen ist.
 
+Gekauft wird nur beim Wechsel von „draußen“ auf „investiert“. Werte, die schon beim
+Start auf „investiert“ stehen, kauft `python run.py startkauf` einmal nach (je bis
+`max_betrag_pro_kauf`). Mit `--nur-zeigen` siehst du vorher, was gekauft würde. Der Befehl
+kauft nichts doppelt: Werte im Depot oder mit offener Kauf-Order werden übersprungen.
+
 ## Benutzung
 
 ```bash
@@ -78,6 +83,7 @@ python run.py backtest       # Wie hätte die Strategie die letzten Jahre abgesc
 python run.py status         # Aktueller Stand aller Werte
 python run.py check          # Täglicher Lauf (Signale + Nachricht + Spielgeld)
 python run.py testnachricht  # Testnachricht aufs Handy
+python run.py startkauf      # Einmalig mit Spielgeld in die "investiert"-Werte einsteigen
 ```
 
 Beim **ersten** `check` merkt sich der Bot nur den Ausgangsstand und meldet ihn.

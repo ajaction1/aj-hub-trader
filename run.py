@@ -7,12 +7,15 @@ Befehle:
                               ggf. mit Spielgeld handeln
   python run.py status        Aktuellen Stand aller Werte anzeigen (ohne Nachricht)
   python run.py testnachricht Testnachricht aufs Handy schicken
+  python run.py startkauf     Einmalig mit Spielgeld in alle Werte einsteigen, die
+                              gerade auf "investiert" stehen (--nur-zeigen: nur anzeigen)
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -215,10 +218,82 @@ def cmd_check(cfg) -> int:
     return 1 if errors and not signals else 0
 
 
+def cmd_startkauf(cfg, nur_zeigen: bool = False) -> int:
+    """Einmaliger Einstieg mit Spielgeld.
+
+    Der Tageslauf kauft nur beim Wechsel von "draußen" auf "investiert". Werte, die schon
+    beim Start auf "investiert" standen, bekämen so erst nach einem kompletten Auf und Ab
+    eine Position. Dieser Befehl kauft sie einmal nach. Gekauft wird nur, wenn der
+    gespeicherte Stand UND der heutige Stand "investiert" sagen, der Wert noch nicht im
+    Depot liegt und keine Kauf-Order dafür offen ist. Mehrfaches Aufrufen kauft nichts doppelt.
+    Die Ausführung meldet wie immer der nächste Tageslauf.
+    """
+    if not cfg.paper_enabled:
+        print("Spielgeld ist aus ([spielgeld] aktiv = false). Nichts zu tun.")
+        return 2
+    from trader.paper import PaperBroker
+
+    state = load_state()
+    signals, errors = compute_signals(cfg, state, kursquelle(cfg))
+    broker = PaperBroker(cfg.api_key, cfg.api_secret, cfg.max_order_usd, cfg.max_positions)
+    held = broker.positions()
+    offen = state.get(ORDERS_KEY, [])
+    offene_kaeufe = {o["symbol"] for o in offen if o.get("seite") == "Kauf"}
+
+    kandidaten, zeilen = [], []
+    for s in signals:
+        if not s.in_market:
+            continue
+        if state.get(s.symbol, {}).get("in_market") is not True:
+            zeilen.append(f"{s.symbol}: übersprungen – Stand hat sich geändert, das regelt der Tageslauf")
+        elif s.symbol in held:
+            zeilen.append(f"{s.symbol}: schon im Depot ({held[s.symbol]:g} Stück)")
+        elif s.symbol in offene_kaeufe:
+            zeilen.append(f"{s.symbol}: Kauf-Order schon aufgegeben, wartet auf Ausführung")
+        else:
+            kandidaten.append(s)
+
+    if nur_zeigen:
+        for s in kandidaten:
+            print(f"{s.symbol}: würde gekauft (bis {cfg.max_order_usd:.2f} USD, Kurs {s.price:.2f})")
+        for z in zeilen + errors:
+            print(z)
+        if not kandidaten:
+            print("Nichts zu kaufen.")
+        return 0
+
+    trades = []
+    for s in kandidaten:
+        kauf = replace(s, action="KAUFEN")
+        try:
+            result = broker.act(kauf)
+            if result:
+                trades.append(result)
+        except Exception as e:
+            errors.append(f"{s.symbol}: Spielgeld-Order fehlgeschlagen – {e}")
+
+    if broker.neue_orders:
+        state[ORDERS_KEY] = offen + broker.neue_orders
+        save_state(state)
+
+    for z in trades + zeilen + errors:
+        print(z)
+    if trades:
+        msg = ("\n".join(trades) + "\n\nEinmaliger Einstieg in die Werte, die schon auf \"investiert\" stehen. "
+               "Ausgeführt wird zur nächsten Börseneröffnung, die Ausführung melde ich beim nächsten Tageslauf.")
+        notify.send(cfg.ntfy_server, cfg.ntfy_topic, msg, title="Spielgeld: Startkauf", tags="moneybag")
+    elif not errors:
+        print("Nichts zu kaufen.")
+    if errors and not trades:
+        notify.send(cfg.ntfy_server, cfg.ntfy_topic, "\n".join(errors), title="AJ Hub Trader: Probleme", tags="warning")
+    return 1 if errors else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="AJ Hub Trader")
-    ap.add_argument("befehl", choices=["backtest", "check", "status", "testnachricht"])
+    ap.add_argument("befehl", choices=["backtest", "check", "status", "testnachricht", "startkauf"])
     ap.add_argument("--config", default="config.toml")
+    ap.add_argument("--nur-zeigen", action="store_true", help="bei startkauf: nur anzeigen, nichts kaufen")
     args = ap.parse_args()
     try:
         cfg = load_config(args.config)
@@ -229,6 +304,8 @@ def main() -> int:
         return cmd_backtest(cfg)
     if args.befehl == "status":
         return cmd_status(cfg)
+    if args.befehl == "startkauf":
+        return cmd_startkauf(cfg, nur_zeigen=args.nur_zeigen)
     if args.befehl == "testnachricht":
         ok = notify.send(cfg.ntfy_server, cfg.ntfy_topic, "Test: AJ Hub Trader kann dir Nachrichten schicken. 👍")
         print("Gesendet." if ok else "Nicht gesendet – ntfy_thema in config.toml prüfen.")

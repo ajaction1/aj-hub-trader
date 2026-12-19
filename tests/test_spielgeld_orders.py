@@ -182,3 +182,73 @@ def test_paper_off_keeps_orders(lauf, konto, monkeypatch):
     cfg_ohne.paper_enabled = False
     lauf.run_mod.cmd_check(cfg_ohne)            # ohne Spielgeld: nichts abfragen, nichts verlieren
     assert [o["id"] for o in lauf.state()[lauf.run_mod.ORDERS_KEY]] == ["order-1"]
+
+
+# --- Startkauf: einmalig in die Werte einsteigen, die schon auf "investiert" stehen ---
+
+@pytest.fixture
+def start(tmp_path, monkeypatch, konto):
+    """Drei Werte: AAA und CCC steigen (investiert), BBB fällt (draußen)."""
+    import run
+    from trader.data import Kursquelle
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.toml").write_text(
+        '[strategie]\nwatchlist=["AAA","BBB","CCC"]\nsma_kurz=5\nsma_lang=20\n'
+        '[nachrichten]\nntfy_thema="t"\n'
+        '[spielgeld]\naktiv=true\napi_key="PK1"\napi_secret="s"\nmax_betrag_pro_kauf=1000\n'
+    )
+    steigt, faellt = list(np.linspace(100, 160, 60)), list(np.linspace(160, 100, 60))
+    prices = {"AAA": series(steigt), "BBB": series(faellt), "CCC": series(steigt)}
+    monkeypatch.setattr(run, "kursquelle", lambda cfg: Kursquelle("yahoo", yahoo=lambda s, p: prices[s].copy()))
+    sent = []
+    monkeypatch.setattr(run.notify, "send", lambda server, topic, msg, **kw: sent.append((kw.get("title"), msg)) or True)
+    cfg = run.load_config("config.toml")
+    run.cmd_check(cfg)                          # Ausgangsstand merken (keine Orders)
+    sent.clear()
+
+    def state():
+        return json.loads((tmp_path / "state.json").read_text())
+
+    return types.SimpleNamespace(run_mod=run, cfg=cfg, prices=prices, sent=sent, state=state)
+
+
+def test_startkauf_buys_invested_values_once(start, konto):
+    assert start.run_mod.cmd_startkauf(start.cfg) == 0
+    gekauft = sorted(o.symbol for o in konto.orders.values())
+    assert gekauft == ["AAA", "CCC"]            # BBB steht auf draußen -> nicht kaufen
+    merk = start.state()[start.run_mod.ORDERS_KEY]
+    assert sorted(o["symbol"] for o in merk) == ["AAA", "CCC"] and all(o["seite"] == "Kauf" for o in merk)
+    title, msg = start.sent[-1]
+    assert title == "Spielgeld: Startkauf" and "AAA: Spielgeld-Kauf für 1000.00 USD aufgegeben" in msg
+
+    # zweiter Aufruf, solange die Orders noch offen sind: nichts doppelt kaufen
+    assert start.run_mod.cmd_startkauf(start.cfg) == 0
+    assert len(konto.orders) == 2
+
+    # Ausführung meldet der normale Tageslauf
+    konto.fuellen("order-1", 6.25, 160.0)
+    start.run_mod.cmd_check(start.cfg)
+    assert any(t == "Spielgeld: Order ausgeführt" for t, _ in start.sent)
+
+
+def test_startkauf_skips_held_and_dry_run(start, konto):
+    konto.positions["AAA"] = "3"
+    assert start.run_mod.cmd_startkauf(start.cfg, nur_zeigen=True) == 0
+    assert konto.orders == {} and start.sent == []   # nur zeigen: keine Order, keine Nachricht
+    assert start.run_mod.ORDERS_KEY not in start.state()
+    start.run_mod.cmd_startkauf(start.cfg)
+    assert [o.symbol for o in konto.orders.values()] == ["CCC"]
+
+
+def test_startkauf_skips_value_whose_signal_changed(start, konto):
+    # CCC ist seit dem letzten Lauf unter die Schwelle gefallen: das regelt der Tageslauf, kein Startkauf
+    start.prices["CCC"] = series(list(start.prices["CCC"]) + list(np.linspace(159, 90, 25)))
+    start.run_mod.cmd_startkauf(start.cfg)
+    assert [o.symbol for o in konto.orders.values()] == ["AAA"]
+
+
+def test_startkauf_needs_paper(start, konto):
+    start.cfg.paper_enabled = False
+    assert start.run_mod.cmd_startkauf(start.cfg) == 2
+    assert konto.orders == {}
