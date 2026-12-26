@@ -12,6 +12,14 @@ from dataclasses import dataclass
 import pandas as pd
 
 
+class ZuWenigKurse(ValueError):
+    """Der Wert hat noch nicht genug Handelstage für den langen Durchschnitt."""
+
+    def __init__(self, symbol: str, vorhanden: int, noetig: int):
+        super().__init__(f"{symbol}: zu wenige Kursdaten ({vorhanden} Tage, mindestens {noetig} nötig)")
+        self.vorhanden, self.noetig = vorhanden, noetig
+
+
 @dataclass
 class Signal:
     symbol: str
@@ -21,10 +29,15 @@ class Signal:
     fast: float
     slow: float
     in_market: bool  # True = Strategie möchte investiert sein
+    name: str = ""   # Klartext-Name, z. B. "Rheinmetall"
+
+    @property
+    def label(self) -> str:
+        return f"{self.name} ({self.symbol})" if self.name else self.symbol
 
     def text(self) -> str:
         return (
-            f"{self.action}: {self.symbol} zu {self.price:.2f} "
+            f"{self.action}: {self.label} zu {self.price:.2f} "
             f"(Stand {self.date}, SMA kurz {self.fast:.2f} / lang {self.slow:.2f})"
         )
 
@@ -44,9 +57,7 @@ def add_indicators(prices: pd.Series, fast: int, slow: int) -> pd.DataFrame:
 def latest_signal(symbol: str, prices: pd.Series, fast: int, slow: int) -> Signal:
     df = add_indicators(prices, fast, slow).dropna()
     if len(df) < 2:
-        raise ValueError(
-            f"{symbol}: zu wenige Kursdaten ({len(prices)} Tage, mindestens {slow + 1} nötig)"
-        )
+        raise ZuWenigKurse(symbol, len(prices), slow + 1)
     today, yesterday = df.iloc[-1], df.iloc[-2]
     if today["position"] == 1 and yesterday["position"] == 0:
         action = "KAUFEN"

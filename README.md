@@ -20,6 +20,21 @@ Die Strategie ist einfach und bekannt. Meist bringt sie weniger Rendite als
 Kaufen & Halten, kann aber große Abstürze teilweise vermeiden. Der Backtest zeigt
 dir das für jeden Wert.
 
+## Eigene Werte nur beobachten
+
+Unter `[beobachten]` in `config.toml` stehen Werte, für die du nur Signale bekommen willst.
+Der Bot handelt sie nie, auch nicht mit Spielgeld. Kürzel sind die von Yahoo, für Xetra mit
+Endung `.DE`. Kommt ein Wert dazu, meldet der nächste Lauf einmal „Neu beobachtet“. Werte mit
+weniger als 201 Handelstagen sind noch zu neu für ein Signal und steigen später von selbst ein.
+
+Mit `stueck` und `kaufkurs` (Durchschnitt in Euro) hinterlegst du deinen echten Bestand:
+
+- `python run.py bestand` zeigt Wert und Gewinn/Verlust je Wert und gesamt.
+- Bei einem Signal steht dein Bestand mit in der Nachricht.
+- Der Tagesbericht nennt nur die Prozent seit Kauf, keine Beträge.
+
+Der Bestand ändert sich nicht von selbst: Nach echten Käufen oder Verkäufen musst du ihn anpassen.
+
 ## Woher die Kurse kommen
 
 Tägliche Schlusskurse (bereinigt um Splits und Dividenden), bei jedem Lauf frisch:
@@ -82,6 +97,7 @@ kauft nichts doppelt: Werte im Depot oder mit offener Kauf-Order werden überspr
 python run.py backtest       # Wie hätte die Strategie die letzten Jahre abgeschnitten?
 python run.py status         # Aktueller Stand aller Werte
 python run.py check          # Täglicher Lauf (Signale + Nachricht + Spielgeld)
+python run.py bestand        # Wert und Gewinn/Verlust deines echten Bestands
 python run.py testnachricht  # Testnachricht aufs Handy
 python run.py startkauf      # Einmalig mit Spielgeld in die "investiert"-Werte einsteigen
 ```
@@ -117,6 +133,7 @@ Achte darauf, dass dein Server auf die Zeitzone Europe/Berlin eingestellt ist
 | `state.json` | Letzter Stand je Wert (legt der Bot selbst an) |
 | `trader/strategy.py` | Die Handelsregeln |
 | `trader/backtest.py` | Der Test mit historischen Kursen |
+| `trader/bestand.py` | Rechnung zu deinem echten Bestand (kein Handel) |
 | `trader/paper.py` | Der Spielgeld-Handel (nur Papierkonto) |
 | `trader/notify.py` | Die Push-Nachrichten |
 | `tests/` | Automatische Tests (`python -m pytest`) |

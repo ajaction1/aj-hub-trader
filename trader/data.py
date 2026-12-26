@@ -108,8 +108,14 @@ class Kursquelle:
         self.yahoo = yahoo
         self.herkunft: dict[str, str] = {}
         self.hinweise: dict[str, str] = {}
+        self.letzter_kurs: dict[str, float] = {}
 
     def __call__(self, symbol: str, period: str = "5y") -> pd.Series:
+        s = self._holen(symbol, period)
+        self.letzter_kurs[symbol] = float(s.iloc[-1])
+        return s
+
+    def _holen(self, symbol: str, period: str) -> pd.Series:
         self.hinweise.pop(symbol, None)
         if self.alpaca is not None:
             try:

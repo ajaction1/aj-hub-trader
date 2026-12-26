@@ -10,6 +10,16 @@ sma_lang = 200     # langsamer gleitender Durchschnitt (Tage)
 historie = "5y"    # wie viele Jahre Kurse geladen werden
 gebuehr_prozent = 0.25  # Kosten pro Kauf/Verkauf im Backtest
 
+[beobachten]
+# Werte, die nur beobachtet werden: Signale kommen aufs Handy, gehandelt wird NIE,
+# auch nicht mit Spielgeld. Links das Yahoo-Kürzel (Xetra: Endung .DE), rechts der Name.
+# Nicht zusätzlich in die watchlist eintragen.
+# "EUNL.DE" = "iShares Core MSCI World"
+#
+# Mit eigenem Bestand (Kaufkurs = Durchschnitt in Euro je Stück) zeigt der Bot auch
+# Wert und Gewinn/Verlust. Das bleibt nur in dieser Datei auf dem Server:
+# "EUNL.DE" = { name = "iShares Core MSCI World", stueck = 12.5, kaufkurs = 85.40 }
+
 [daten]
 # Woher die Tageskurse kommen:
 #   "auto"   Alpaca, sobald unten in [spielgeld] Schlüssel stehen, sonst Yahoo (Standard)

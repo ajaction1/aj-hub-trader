@@ -6,6 +6,7 @@ Befehle:
   python run.py check         Täglicher Lauf: Signale prüfen, Nachricht senden,
                               ggf. mit Spielgeld handeln
   python run.py status        Aktuellen Stand aller Werte anzeigen (ohne Nachricht)
+  python run.py bestand       Wert und Gewinn/Verlust des eigenen Bestands anzeigen
   python run.py testnachricht Testnachricht aufs Handy schicken
   python run.py startkauf     Einmalig mit Spielgeld in alle Werte einsteigen, die
                               gerade auf "investiert" stehen (--nur-zeigen: nur anzeigen)
@@ -20,10 +21,11 @@ from datetime import datetime
 from pathlib import Path
 
 from trader import notify
+from trader import bestand as depot
 from trader.backtest import run_backtest
 from trader.config import load_config
 from trader.data import YAHOO, Kursquelle
-from trader.strategy import latest_signal
+from trader.strategy import ZuWenigKurse, latest_signal
 
 STATE_FILE = Path("state.json")
 ORDERS_KEY = "_spielgeld_orders"  # in state.json: Orders, deren Ausführung noch gemeldet wird
@@ -43,20 +45,34 @@ def kursquelle(cfg) -> Kursquelle:
     return Kursquelle(cfg.data_source, cfg.api_key, cfg.api_secret)
 
 
-def compute_signals(cfg, state: dict, quelle: Kursquelle):
+def anzeige(cfg, sym: str) -> str:
+    """Kürzel mit Klartext-Name, falls in [beobachten] einer steht."""
+    name = cfg.watch_only.get(sym)
+    return f"{name} ({sym})" if name else sym
+
+
+def compute_signals(cfg, state: dict, quelle: Kursquelle, symbole: list[str] | None = None):
     """Vergleicht den heutigen Stand mit dem gespeicherten.
 
     So geht kein Signal verloren, auch wenn der Lauf mal einen Tag ausfällt.
     Beim allerersten Lauf wird nur der Ausgangsstand gespeichert (Aktion START).
+    Ohne symbole werden alle Werte geprüft, auch die nur beobachteten.
+
+    Rückgabe: (Signale, Fehlertexte, {Kürzel: Text} für nur beobachtete Werte mit zu kurzer Historie)
     """
-    signals, errors = [], []
-    for sym in cfg.watchlist:
+    signals, errors, zu_jung = [], [], {}
+    for sym in symbole if symbole is not None else [*cfg.watchlist, *cfg.watch_only]:
         try:
             sig = latest_signal(sym, quelle(sym, cfg.history), cfg.fast, cfg.slow)
         except Exception as e:  # ein kaputter Wert soll nicht alles stoppen
+            if isinstance(e, ZuWenigKurse) and sym in cfg.watch_only:
+                zu_jung[sym] = (f"{anzeige(cfg, sym)}: noch zu neu für Signale "
+                                f"({e.vorhanden} von {e.noetig} Handelstagen)")
+                continue
             hinweis = quelle.hinweise.get(sym)
-            errors.append(f"{sym}: {e}" + (f" ({hinweis})" if hinweis else ""))
+            errors.append(f"{anzeige(cfg, sym)}: {e}" + (f" ({hinweis})" if hinweis else ""))
             continue
+        sig.name = cfg.watch_only.get(sym, "")
         prev = state.get(sym, {}).get("in_market")
         if prev is None:
             sig.action = "START"
@@ -65,7 +81,7 @@ def compute_signals(cfg, state: dict, quelle: Kursquelle):
         else:
             sig.action = "HALTEN"
         signals.append(sig)
-    return signals, errors
+    return signals, errors, zu_jung
 
 
 def quellen_wechsel(state: dict, quelle: Kursquelle) -> list[str]:
@@ -86,10 +102,12 @@ def quellen_wechsel(state: dict, quelle: Kursquelle) -> list[str]:
 def cmd_backtest(cfg) -> int:
     print(f"Backtest: SMA {cfg.fast}/{cfg.slow}, Gebühr {cfg.fee_pct} % pro Trade, Zeitraum {cfg.history}\n")
     quelle = kursquelle(cfg)
-    for sym in cfg.watchlist:
+    for sym in [*cfg.watchlist, *cfg.watch_only]:
         try:
             res = run_backtest(sym, quelle(sym, cfg.history), cfg.fast, cfg.slow, cfg.fee_pct)
             hinweis = f" – {quelle.hinweise[sym]}" if sym in quelle.hinweise else ""
+            if sym in cfg.watch_only:
+                print(f"{cfg.watch_only[sym]} (nur beobachtet)")
             print(res.text() + f"\n  Kurse: {quelle.herkunft[sym]}{hinweis}\n")
         except Exception as e:
             print(f"{sym}: Fehler – {e}\n")
@@ -99,16 +117,47 @@ def cmd_backtest(cfg) -> int:
 
 def cmd_status(cfg) -> int:
     quelle = kursquelle(cfg)
-    signals, errors = compute_signals(cfg, load_state(), quelle)
+    signals, errors, zu_jung = compute_signals(cfg, load_state(), quelle)
     for s in signals:
         lage = "investiert sein" if s.in_market else "draußen bleiben"
         print(f"{s.symbol:6} {s.price:10.2f}  SMA {s.fast:9.2f} / {s.slow:9.2f}  -> {lage:15}  [{s.action}]  "
-              f"Kurse: {quelle.herkunft.get(s.symbol, '?')}")
+              f"Kurse: {quelle.herkunft.get(s.symbol, '?')}" + (f"  {s.name}, nur beobachtet" if s.name else ""))
         if s.symbol in quelle.hinweise:
             print(f"       Hinweis: {quelle.hinweise[s.symbol]}")
+    for text in zu_jung.values():
+        print(text)
     for e in errors:
         print("Fehler:", e)
     return 0
+
+
+def cmd_bestand(cfg) -> int:
+    """Eigener Bestand laut [beobachten], bewertet zum letzten Schlusskurs."""
+    if not cfg.bestand:
+        print("Kein Bestand hinterlegt (stueck und kaufkurs in [beobachten]).")
+        return 0
+    quelle, fehlt = kursquelle(cfg), []
+    for sym, b in cfg.bestand.items():
+        try:
+            quelle(sym, "1mo")
+        except Exception as e:
+            fehlt.append(anzeige(cfg, sym))
+            print(f"{anzeige(cfg, sym)}: kein Kurs – {e}")
+        else:
+            print(f"{anzeige(cfg, sym)}: {depot.zeile(b, quelle.letzter_kurs[sym])}")
+    wert, einsatz = depot.summe(cfg.bestand, quelle.letzter_kurs)
+    if einsatz:
+        ohne = f" (ohne {', '.join(fehlt)})" if fehlt else ""
+        print(f"Gesamt{ohne}: {depot.ergebnis(wert, einsatz)}")
+    return 1 if fehlt else 0
+
+
+def bestand_prozent(cfg, kurse: dict[str, float]) -> str:
+    """Zeile für den Tagesbericht: nur Prozent, keine Beträge. Leer, wenn ein Kurs fehlt."""
+    if not cfg.bestand or any(sym not in kurse for sym in cfg.bestand):
+        return ""
+    wert, einsatz = depot.summe(cfg.bestand, kurse)
+    return f"\nDein Bestand: {depot.zahl((wert / einsatz - 1) * 100, '+,.1f')} % seit Kauf"
 
 
 def orders_pruefen(broker, offen: list[dict], max_tage: int = 10):
@@ -144,7 +193,7 @@ def orders_pruefen(broker, offen: list[dict], max_tage: int = 10):
 def cmd_check(cfg) -> int:
     state = load_state()
     quelle = kursquelle(cfg)
-    signals, errors = compute_signals(cfg, state, quelle)
+    signals, errors, zu_jung = compute_signals(cfg, state, quelle)
     wechsel = quellen_wechsel(state, quelle)
 
     broker = None
@@ -162,11 +211,20 @@ def cmd_check(cfg) -> int:
         offen, ausgefuehrt, probleme = orders_pruefen(broker, offen)
         errors.extend(probleme)
 
+    # Nur beobachtete Werte, die seit dem letzten Lauf dazugekommen sind (oder jetzt genug Kurse haben)
+    neu = [f"{s.label}: {'investiert sein' if s.in_market else 'draußen bleiben'} ({s.price:.2f})"
+           for s in signals if s.symbol in cfg.watch_only and s.action == "START"]
+    neu += [text for sym, text in zu_jung.items() if sym not in state]
+    for sym in zu_jung:
+        state.setdefault(sym, {"zu_jung": True})
+
     lines, trades = [], []
     for s in signals:
         if s.action in ("KAUFEN", "VERKAUFEN"):
             lines.append(("🟢 " if s.action == "KAUFEN" else "🔴 ") + s.text())
-            if broker:
+            if s.symbol in cfg.bestand:
+                lines[-1] += f"\nDein Bestand: {depot.zeile(cfg.bestand[s.symbol], s.price)}"
+            if broker and s.symbol not in cfg.watch_only:
                 try:
                     result = broker.act(s)
                     if result:
@@ -188,7 +246,7 @@ def cmd_check(cfg) -> int:
 
     if first_run:
         stand = "\n".join(
-            f"{s.symbol}: {'investiert sein' if s.in_market else 'draußen bleiben'} ({s.price:.2f})"
+            f"{s.label}: {'investiert sein' if s.in_market else 'draußen bleiben'} ({s.price:.2f})"
             for s in signals
         )
         msg = f"AJ Hub Trader ist eingerichtet ({now}).\nAusgangsstand:\n{stand}\n\nAb jetzt melde ich mich bei neuen Signalen."
@@ -199,8 +257,14 @@ def cmd_check(cfg) -> int:
             msg += "\n\nSpielgeld:\n" + "\n".join(trades)
         msg += "\n\nHinweis: Automatisches Signal, keine Anlageberatung. Echte Orders nur selbst in der ING-App."
         notify.send(cfg.ntfy_server, cfg.ntfy_topic, msg, title=f"{len(lines)} neue(s) Signal(e)", priority="high")
-    elif cfg.daily_report:
-        notify.send(cfg.ntfy_server, cfg.ntfy_topic, f"Keine neuen Signale ({now}).", priority="low")
+    elif cfg.daily_report and not neu:
+        notify.send(cfg.ntfy_server, cfg.ntfy_topic, f"Keine neuen Signale ({now})." + bestand_prozent(cfg, quelle.letzter_kurs),
+                    priority="low")
+
+    if neu and not first_run:
+        notify.send(cfg.ntfy_server, cfg.ntfy_topic,
+                    "\n".join(neu) + "\n\nNur zum Beobachten, der Bot handelt diese Werte nicht.",
+                    title="Neu beobachtet", tags="eyes")
 
     if ausgefuehrt:
         notify.send(cfg.ntfy_server, cfg.ntfy_topic, "\n".join(ausgefuehrt), title="Spielgeld: Order ausgeführt",
@@ -234,7 +298,7 @@ def cmd_startkauf(cfg, nur_zeigen: bool = False) -> int:
     from trader.paper import PaperBroker
 
     state = load_state()
-    signals, errors = compute_signals(cfg, state, kursquelle(cfg))
+    signals, errors, _ = compute_signals(cfg, state, kursquelle(cfg), cfg.watchlist)  # nur gehandelte Werte
     broker = PaperBroker(cfg.api_key, cfg.api_secret, cfg.max_order_usd, cfg.max_positions)
     held = broker.positions()
     offen = state.get(ORDERS_KEY, [])
@@ -291,7 +355,7 @@ def cmd_startkauf(cfg, nur_zeigen: bool = False) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="AJ Hub Trader")
-    ap.add_argument("befehl", choices=["backtest", "check", "status", "testnachricht", "startkauf"])
+    ap.add_argument("befehl", choices=["backtest", "check", "status", "bestand", "testnachricht", "startkauf"])
     ap.add_argument("--config", default="config.toml")
     ap.add_argument("--nur-zeigen", action="store_true", help="bei startkauf: nur anzeigen, nichts kaufen")
     args = ap.parse_args()
@@ -304,6 +368,8 @@ def main() -> int:
         return cmd_backtest(cfg)
     if args.befehl == "status":
         return cmd_status(cfg)
+    if args.befehl == "bestand":
+        return cmd_bestand(cfg)
     if args.befehl == "startkauf":
         return cmd_startkauf(cfg, nur_zeigen=args.nur_zeigen)
     if args.befehl == "testnachricht":
