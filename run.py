@@ -25,7 +25,7 @@ from trader import bestand as depot
 from trader.backtest import run_backtest
 from trader.config import load_config
 from trader.data import YAHOO, Kursquelle
-from trader.strategy import ZuWenigKurse, latest_signal
+from trader.strategy import ZuWenigKurse, latest_signal, preis
 
 STATE_FILE = Path("state.json")
 ORDERS_KEY = "_spielgeld_orders"  # in state.json: Orders, deren Ausführung noch gemeldet wird
@@ -120,7 +120,7 @@ def cmd_status(cfg) -> int:
     signals, errors, zu_jung = compute_signals(cfg, load_state(), quelle)
     for s in signals:
         lage = "investiert sein" if s.in_market else "draußen bleiben"
-        print(f"{s.symbol:6} {s.price:10.2f}  SMA {s.fast:9.2f} / {s.slow:9.2f}  -> {lage:15}  [{s.action}]  "
+        print(f"{s.symbol:6} {preis(s.price):>10}  SMA {preis(s.fast):>9} / {preis(s.slow):>9}  -> {lage:15}  [{s.action}]  "
               f"Kurse: {quelle.herkunft.get(s.symbol, '?')}" + (f"  {s.name}, nur beobachtet" if s.name else ""))
         if s.symbol in quelle.hinweise:
             print(f"       Hinweis: {quelle.hinweise[s.symbol]}")
@@ -131,23 +131,36 @@ def cmd_status(cfg) -> int:
     return 0
 
 
+def euro_kurse(cfg, quelle: Kursquelle) -> tuple[dict[str, float], dict[str, str]]:
+    """Letzte Kurse der eigenen Bestände in Euro und, wo das nicht geht, der Grund."""
+    kurse, fehlt = {}, {}
+
+    def kurs(sym: str) -> float:
+        if sym not in quelle.letzter_kurs:
+            quelle(sym, "1mo")
+        return quelle.letzter_kurs[sym]
+
+    for sym in cfg.bestand:
+        geld = depot.waehrung(sym)
+        try:
+            kurse[sym] = kurs(sym) * (1 if geld == "EUR" else kurs(f"{geld}EUR=X"))
+        except Exception as e:
+            fehlt[sym] = str(e)
+    return kurse, fehlt
+
+
 def cmd_bestand(cfg) -> int:
     """Eigener Bestand laut [beobachten], bewertet zum letzten Schlusskurs."""
     if not cfg.bestand:
         print("Kein Bestand hinterlegt (stueck und kaufkurs in [beobachten]).")
         return 0
-    quelle, fehlt = kursquelle(cfg), []
+    kurse, fehlt = euro_kurse(cfg, kursquelle(cfg))
     for sym, b in cfg.bestand.items():
-        try:
-            quelle(sym, "1mo")
-        except Exception as e:
-            fehlt.append(anzeige(cfg, sym))
-            print(f"{anzeige(cfg, sym)}: kein Kurs – {e}")
-        else:
-            print(f"{anzeige(cfg, sym)}: {depot.zeile(b, quelle.letzter_kurs[sym])}")
-    wert, einsatz = depot.summe(cfg.bestand, quelle.letzter_kurs)
+        text = depot.zeile(b, kurse[sym]) if sym in kurse else f"kein Kurs – {fehlt[sym]}"
+        print(f"{anzeige(cfg, sym)}: {text}")
+    wert, einsatz = depot.summe(cfg.bestand, kurse)
     if einsatz:
-        ohne = f" (ohne {', '.join(fehlt)})" if fehlt else ""
+        ohne = f" (ohne {', '.join(anzeige(cfg, sym) for sym in fehlt)})" if fehlt else ""
         print(f"Gesamt{ohne}: {depot.ergebnis(wert, einsatz)}")
     return 1 if fehlt else 0
 
@@ -195,6 +208,10 @@ def cmd_check(cfg) -> int:
     quelle = kursquelle(cfg)
     signals, errors, zu_jung = compute_signals(cfg, state, quelle)
     wechsel = quellen_wechsel(state, quelle)
+    kurse, ohne_kurs = euro_kurse(cfg, quelle)
+    # Fehlt schon der Kurs selbst, steht der Wert bereits in errors
+    errors += [f"{anzeige(cfg, sym)}: Bestand nicht berechnet – {grund}"
+               for sym, grund in ohne_kurs.items() if sym in quelle.letzter_kurs]
 
     broker = None
     if cfg.paper_enabled:
@@ -212,7 +229,7 @@ def cmd_check(cfg) -> int:
         errors.extend(probleme)
 
     # Nur beobachtete Werte, die seit dem letzten Lauf dazugekommen sind (oder jetzt genug Kurse haben)
-    neu = [f"{s.label}: {'investiert sein' if s.in_market else 'draußen bleiben'} ({s.price:.2f})"
+    neu = [f"{s.label}: {'investiert sein' if s.in_market else 'draußen bleiben'} ({preis(s.price)})"
            for s in signals if s.symbol in cfg.watch_only and s.action == "START"]
     neu += [text for sym, text in zu_jung.items() if sym not in state]
     for sym in zu_jung:
@@ -222,8 +239,8 @@ def cmd_check(cfg) -> int:
     for s in signals:
         if s.action in ("KAUFEN", "VERKAUFEN"):
             lines.append(("🟢 " if s.action == "KAUFEN" else "🔴 ") + s.text())
-            if s.symbol in cfg.bestand:
-                lines[-1] += f"\nDein Bestand: {depot.zeile(cfg.bestand[s.symbol], s.price)}"
+            if s.symbol in kurse:
+                lines[-1] += f"\nDein Bestand: {depot.zeile(cfg.bestand[s.symbol], kurse[s.symbol])}"
             if broker and s.symbol not in cfg.watch_only:
                 try:
                     result = broker.act(s)
@@ -246,7 +263,7 @@ def cmd_check(cfg) -> int:
 
     if first_run:
         stand = "\n".join(
-            f"{s.label}: {'investiert sein' if s.in_market else 'draußen bleiben'} ({s.price:.2f})"
+            f"{s.label}: {'investiert sein' if s.in_market else 'draußen bleiben'} ({preis(s.price)})"
             for s in signals
         )
         msg = f"AJ Hub Trader ist eingerichtet ({now}).\nAusgangsstand:\n{stand}\n\nAb jetzt melde ich mich bei neuen Signalen."
@@ -258,7 +275,7 @@ def cmd_check(cfg) -> int:
         msg += "\n\nHinweis: Automatisches Signal, keine Anlageberatung. Echte Orders nur selbst in der ING-App."
         notify.send(cfg.ntfy_server, cfg.ntfy_topic, msg, title=f"{len(lines)} neue(s) Signal(e)", priority="high")
     elif cfg.daily_report and not neu:
-        notify.send(cfg.ntfy_server, cfg.ntfy_topic, f"Keine neuen Signale ({now})." + bestand_prozent(cfg, quelle.letzter_kurs),
+        notify.send(cfg.ntfy_server, cfg.ntfy_topic, f"Keine neuen Signale ({now})." + bestand_prozent(cfg, kurse),
                     priority="low")
 
     if neu and not first_run:

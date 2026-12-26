@@ -12,6 +12,11 @@ from dataclasses import dataclass
 import pandas as pd
 
 
+def preis(x: float) -> str:
+    """Zwei Nachkommastellen, bei Werten unter 1 vier (sonst stünde bei 0.031 nur 0.03)."""
+    return f"{x:.4f}" if abs(x) < 1 else f"{x:.2f}"
+
+
 class ZuWenigKurse(ValueError):
     """Der Wert hat noch nicht genug Handelstage für den langen Durchschnitt."""
 
@@ -37,8 +42,8 @@ class Signal:
 
     def text(self) -> str:
         return (
-            f"{self.action}: {self.label} zu {self.price:.2f} "
-            f"(Stand {self.date}, SMA kurz {self.fast:.2f} / lang {self.slow:.2f})"
+            f"{self.action}: {self.label} zu {preis(self.price)} "
+            f"(Stand {self.date}, SMA kurz {preis(self.fast)} / lang {preis(self.slow)})"
         )
 
 

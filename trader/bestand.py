@@ -4,6 +4,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+# Yahoo-Endung -> Währung der Kurse; ohne Endung = US-Börse
+WAEHRUNGEN = {"": "USD", "AX": "AUD", "CN": "CAD", "TO": "CAD", "V": "CAD",
+              **dict.fromkeys(("DE", "F", "SG", "MU", "DU", "HM", "BE", "HA", "PA", "AS", "MI"), "EUR")}
+
+
+def waehrung(symbol: str) -> str | None:
+    """Währung der Yahoo-Kurse zu einem Kürzel, None = Börse unbekannt."""
+    return WAEHRUNGEN.get(symbol.partition(".")[2])
+
+
 @dataclass
 class Bestand:
     stueck: float

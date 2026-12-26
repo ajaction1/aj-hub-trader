@@ -30,7 +30,7 @@ def test_config_reads_holdings(depot):
 @pytest.mark.parametrize("eintrag, grund", [
     ('"RHM.DE" = { name = "R", stueck = 2 }', "RHM.DE"),                   # Kaufkurs fehlt
     ('"RHM.DE" = { name = "R", stueck = 0, kaufkurs = 5 }', "RHM.DE"),
-    ('"IBM" = { name = "IBM", stueck = 2, kaufkurs = 5 }', "Euro"),        # Kurs käme in Dollar
+    ('"ABC.XX" = { name = "A", stueck = 2, kaufkurs = 5 }', "Währung"),    # Börse unbekannt
 ])
 def test_config_rejects_bad_holdings(bot, eintrag, grund):  # noqa: F811
     with pytest.raises(ValueError, match=grund):
@@ -79,3 +79,47 @@ def test_daily_report_without_holdings_is_unchanged(bot):  # noqa: F811
     bot.check(cfg)
     (_, msg), = bot.sent
     assert "Keine neuen Signale" in msg and "Bestand" not in msg
+
+
+# --- Werte, deren Kurs nicht in Euro kommt (Kaufkurs steht immer in Euro) ---
+
+FREMD = ('[beobachten]\n"RDW" = { name = "Redwire", stueck = 10, kaufkurs = 4 }\n'
+         '"AT4.AX" = { name = "Tungsten", stueck = 1000, kaufkurs = 0.02 }\n')
+
+
+@pytest.fixture
+def fremd(bot):  # noqa: F811
+    bot.prices["RDW"] = series(FAELLT)                       # zuletzt 100 USD
+    bot.prices["AT4.AX"] = series([0.031] * 60)
+    bot.prices["USDEUR=X"] = series([0.5, 0.8])
+    bot.prices["AUDEUR=X"] = series([0.5, 0.6])
+    bot.cfg = bot.config(CONFIG.replace('ntfy_thema="t"\n', 'ntfy_thema="t"\ntagesbericht=true\n') + FREMD)
+    return bot
+
+
+def test_foreign_prices_are_converted_to_euro(fremd, capsys):
+    assert run.cmd_bestand(fremd.cfg) == 0
+    out = capsys.readouterr().out
+    assert "Redwire (RDW): 10 Stück, Wert 800,00 €, +760,00 €" in out
+    assert "Tungsten (AT4.AX): 1.000 Stück, Wert 18,60 €, -1,40 € (-7,0 %)" in out
+
+
+def test_signal_converts_holding_to_euro(fremd):
+    fremd.check(fremd.cfg)
+    fremd.prices["RDW"] = series(FAELLT + STEIGT)
+    fremd.check(fremd.cfg)
+    assert "Dein Bestand: 10 Stück, Wert 1.280,00 €" in fremd.sent[0][1]
+
+
+def test_missing_exchange_rate_gives_no_wrong_value(fremd):
+    fremd.check(fremd.cfg)
+    del fremd.prices["USDEUR=X"]
+    fremd.prices["RDW"] = series(FAELLT + STEIGT)
+    fremd.check(fremd.cfg)
+    assert "KAUFEN: Redwire (RDW)" in fremd.sent[0][1] and "Dein Bestand" not in fremd.sent[0][1]
+    assert fremd.sent[-1][0] == "AJ Hub Trader: Probleme" and "Redwire (RDW)" in fremd.sent[-1][1]
+
+
+def test_penny_prices_keep_enough_digits(fremd):
+    fremd.check(fremd.cfg)
+    assert "Tungsten (AT4.AX): draußen bleiben (0.0310)" in fremd.sent[0][1]

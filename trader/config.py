@@ -5,10 +5,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .bestand import Bestand
-
-
-EURO_BOERSEN = (".DE", ".F", ".SG", ".MU", ".DU", ".HM", ".BE", ".HA")  # Yahoo-Endungen mit Euro-Kursen
+from .bestand import Bestand, waehrung
 
 
 @dataclass
@@ -46,8 +43,8 @@ def lese_beobachten(raw: dict) -> tuple[dict[str, str], dict[str, Bestand]]:
         b = Bestand(float(wert.get("stueck", 0)), float(wert.get("kaufkurs", 0)))
         if b.stueck <= 0 or b.kaufkurs <= 0:
             raise ValueError(f"[beobachten] {sym}: stueck und kaufkurs müssen beide größer als 0 sein.")
-        if not sym.endswith(EURO_BOERSEN):
-            raise ValueError(f"[beobachten] {sym}: Bestand geht nur mit Euro-Kurs, z. B. Kürzel mit .DE (Xetra).")
+        if waehrung(sym) is None:
+            raise ValueError(f"[beobachten] {sym}: Währung dieser Börse unbekannt, Bestand geht dafür nicht.")
         bestand[sym] = b
     return namen, bestand
 

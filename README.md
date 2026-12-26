@@ -24,7 +24,7 @@ dir das für jeden Wert.
 
 Unter `[beobachten]` in `config.toml` stehen Werte, für die du nur Signale bekommen willst.
 Der Bot handelt sie nie, auch nicht mit Spielgeld. Kürzel sind die von Yahoo, für Xetra mit
-Endung `.DE`. Kommt ein Wert dazu, meldet der nächste Lauf einmal „Neu beobachtet“. Werte mit
+Endung `.DE`, für US-Werte ohne Endung. Kommt ein Wert dazu, meldet der nächste Lauf einmal „Neu beobachtet“. Werte mit
 weniger als 201 Handelstagen sind noch zu neu für ein Signal und steigen später von selbst ein.
 
 Mit `stueck` und `kaufkurs` (Durchschnitt in Euro) hinterlegst du deinen echten Bestand:
@@ -32,6 +32,7 @@ Mit `stueck` und `kaufkurs` (Durchschnitt in Euro) hinterlegst du deinen echten 
 - `python run.py bestand` zeigt Wert und Gewinn/Verlust je Wert und gesamt.
 - Bei einem Signal steht dein Bestand mit in der Nachricht.
 - Der Tagesbericht nennt nur die Prozent seit Kauf, keine Beträge.
+- Kurse in Dollar (USD, CAD, AUD) rechnet der Bot mit dem Tageskurs in Euro um. Der Kaufkurs steht immer in Euro.
 
 Der Bestand ändert sich nicht von selbst: Nach echten Käufen oder Verkäufen musst du ihn anpassen.
 
