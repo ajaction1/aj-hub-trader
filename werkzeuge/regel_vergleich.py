@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from trader.config import load_config  # noqa: E402
 from trader.data import Kursquelle  # noqa: E402
+from trader.strategy import kurztrend  # noqa: E402
 
 def sma(f, s):
     return lambda p: (p.rolling(f).mean() > p.rolling(s).mean()).astype(int)
@@ -26,11 +27,11 @@ def kurs200(p):  # Kurs 3 % ueber/unter der 200-Tage-Linie
     m = p.rolling(200).mean()
     return zustand(p, p > m * 1.03, p < m * 0.97)
 
-def ausbruch(p):  # rein bei neuem 55-Tage-Hoch, raus bei neuem 20-Tage-Tief
-    return zustand(p, p >= p.rolling(55).max(), p <= p.rolling(20).min())
+def ausbruch(p):  # dieselbe Regel, die der Bot als Kurztrend meldet
+    return kurztrend(p).astype(int)
 
 REGELN = {"50/200": sma(50, 200), "50/100": sma(50, 100), "20/100": sma(20, 100), "20/50": sma(20, 50),
-          "10/50": sma(10, 50), "Kurs/200": kurs200, "Ausbruch": ausbruch}
+          "10/50": sma(10, 50), "Kurs/200": kurs200, "Kurztrend": ausbruch}
 
 def lauf(p, regel, fee, a, b):
     pos = regel(p).shift(1).fillna(0).iloc[a:b]      # Signal vom Vortag

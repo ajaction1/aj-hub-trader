@@ -25,7 +25,7 @@ from trader import bestand as depot
 from trader.backtest import run_backtest
 from trader.config import load_config
 from trader.data import YAHOO, Kursquelle
-from trader.strategy import ZuWenigKurse, latest_signal, preis
+from trader.strategy import ZuWenigKurse, kurztrend, latest_signal, preis
 
 STATE_FILE = Path("state.json")
 ORDERS_KEY = "_spielgeld_orders"  # in state.json: Orders, deren Ausführung noch gemeldet wird
@@ -126,6 +126,8 @@ def cmd_status(cfg) -> int:
             print(f"       Hinweis: {quelle.hinweise[s.symbol]}")
     for text in zu_jung.values():
         print(text)
+    for sym, oben in kurztrends(cfg, quelle).items():
+        print(f"Kurztrend {'oben ' if oben else 'unten'}  {anzeige(cfg, sym)}")
     for e in errors:
         print("Fehler:", e)
     return 0
@@ -203,6 +205,14 @@ def orders_pruefen(broker, offen: list[dict], max_tage: int = 10):
     return rest, ausgefuehrt, probleme
 
 
+def kurztrends(cfg, quelle: Kursquelle) -> dict[str, bool]:
+    """Kurztrend je beobachtetem Wert (True = oben), soweit Kurse da sind."""
+    if not cfg.kurztrend:
+        return {}
+    reihen = {sym: kurztrend(quelle.reihen[sym]) for sym in cfg.watch_only if sym in quelle.reihen}
+    return {sym: bool(r.iloc[-1]) for sym, r in reihen.items() if r is not None}
+
+
 def cmd_check(cfg) -> int:
     state = load_state()
     quelle = kursquelle(cfg)
@@ -228,10 +238,22 @@ def cmd_check(cfg) -> int:
         offen, ausgefuehrt, probleme = orders_pruefen(broker, offen)
         errors.extend(probleme)
 
+    trends, hinweise = kurztrends(cfg, quelle), []
+    for sym, oben in trends.items():
+        if state.get(sym, {}).get("kurztrend", oben) != oben:
+            text = ("🔼 {}: Kurztrend dreht nach oben (höchster Schlusskurs seit 55 Handelstagen, {})" if oben
+                    else "🔽 {}: Kurztrend dreht nach unten (tiefster Schlusskurs seit 20 Handelstagen, {})")
+            hinweise.append(text.format(anzeige(cfg, sym), preis(quelle.letzter_kurs[sym])))
+            if sym in kurse:
+                hinweise[-1] += f"\nDein Bestand: {depot.zeile(cfg.bestand[sym], kurse[sym])}"
+
+    def mit_trend(sym: str) -> str:
+        return f", Kurztrend {'oben' if trends[sym] else 'unten'}" if sym in trends else ""
+
     # Nur beobachtete Werte, die seit dem letzten Lauf dazugekommen sind (oder jetzt genug Kurse haben)
-    neu = [f"{s.label}: {'investiert sein' if s.in_market else 'draußen bleiben'} ({preis(s.price)})"
+    neu = [f"{s.label}: {'investiert sein' if s.in_market else 'draußen bleiben'} ({preis(s.price)}){mit_trend(s.symbol)}"
            for s in signals if s.symbol in cfg.watch_only and s.action == "START"]
-    neu += [text for sym, text in zu_jung.items() if sym not in state]
+    neu += [text + mit_trend(sym) for sym, text in zu_jung.items() if sym not in state]
     for sym in zu_jung:
         state.setdefault(sym, {"zu_jung": True})
 
@@ -250,6 +272,8 @@ def cmd_check(cfg) -> int:
                     errors.append(f"{s.symbol}: Spielgeld-Order fehlgeschlagen – {e}")
         state[s.symbol] = {"in_market": s.in_market, "date": s.date, "price": s.price,
                            "quelle": quelle.herkunft.get(s.symbol)}
+    for sym, oben in trends.items():
+        state[sym]["kurztrend"] = oben
 
     if broker:
         offen = offen + broker.neue_orders
@@ -274,9 +298,14 @@ def cmd_check(cfg) -> int:
             msg += "\n\nSpielgeld:\n" + "\n".join(trades)
         msg += "\n\nHinweis: Automatisches Signal, keine Anlageberatung. Echte Orders nur selbst in der ING-App."
         notify.send(cfg.ntfy_server, cfg.ntfy_topic, msg, title=f"{len(lines)} neue(s) Signal(e)", priority="high")
-    elif cfg.daily_report and not neu:
+    elif cfg.daily_report and not neu and not hinweise:
         notify.send(cfg.ntfy_server, cfg.ntfy_topic, f"Keine neuen Signale ({now})." + bestand_prozent(cfg, kurse),
                     priority="low")
+
+    if hinweise and not first_run:
+        notify.send(cfg.ntfy_server, cfg.ntfy_topic,
+                    "\n".join(hinweise) + "\n\nZusatz-Hinweis der schnelleren Regel, keine Anlageberatung.",
+                    title="Zusatz-Hinweis: Kurztrend", tags="eyes")
 
     if neu and not first_run:
         notify.send(cfg.ntfy_server, cfg.ntfy_topic,

@@ -16,6 +16,7 @@ class Config:
     fast: int = 50
     slow: int = 200
     history: str = "5y"
+    kurztrend: bool = False  # Zusatz-Hinweise für nur beobachtete Werte
     fee_pct: float = 0.25
     data_source: str = "auto"
     ntfy_topic: str = ""
@@ -67,6 +68,7 @@ def load_config(path: str | Path = "config.toml") -> Config:
         bestand=bestand,
         fast=int(s.get("sma_kurz", 50)),
         slow=int(s.get("sma_lang", 200)),
+        kurztrend=bool(s.get("kurztrend_hinweis", False)),
         history=str(s.get("historie", "5y")),
         fee_pct=float(s.get("gebuehr_prozent", 0.25)),
         data_source=str(d.get("quelle", "auto")).strip().lower(),

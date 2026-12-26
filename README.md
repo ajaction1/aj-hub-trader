@@ -34,6 +34,11 @@ Mit `stueck` und `kaufkurs` (Durchschnitt in Euro) hinterlegst du deinen echten 
 - Der Tagesbericht nennt nur die Prozent seit Kauf, keine Beträge.
 - Kurse in Dollar (USD, CAD, AUD) rechnet der Bot mit dem Tageskurs in Euro um. Der Kaufkurs steht immer in Euro.
 
+Mit `kurztrend_hinweis = true` unter `[strategie]` kommt für diese Werte eine schnellere Zusatzregel dazu:
+nach oben beim höchsten Schlusskurs seit 55 Handelstagen, nach unten beim tiefsten seit 20. Sie meldet
+sich öfter als 50/200, liegt öfter daneben und handelt nie. `python werkzeuge/regel_vergleich.py`
+vergleicht mehrere Regeln mit alten Kursen.
+
 Der Bestand ändert sich nicht von selbst: Nach echten Käufen oder Verkäufen musst du ihn anpassen.
 
 ## Woher die Kurse kommen

@@ -59,6 +59,20 @@ def add_indicators(prices: pd.Series, fast: int, slow: int) -> pd.DataFrame:
     return df
 
 
+def kurztrend(prices: pd.Series, hoch: int = 55, tief: int = 20) -> pd.Series | None:
+    """Schnelle Zusatzregel: True ab einem neuen 55-Tage-Hoch, False ab einem neuen 20-Tage-Tief.
+
+    Verglichen wird mit den Tagen davor, gleich hohe Kurse zählen nicht als neu.
+    None, wenn es noch zu wenige Kurse gibt.
+    """
+    if len(prices) <= hoch:
+        return None
+    ereignis = pd.Series(float("nan"), index=prices.index)
+    ereignis[prices < prices.rolling(tief).min().shift(1)] = 0.0
+    ereignis[prices > prices.rolling(hoch).max().shift(1)] = 1.0
+    return ereignis.ffill().fillna(0.0).astype(bool)
+
+
 def latest_signal(symbol: str, prices: pd.Series, fast: int, slow: int) -> Signal:
     df = add_indicators(prices, fast, slow).dropna()
     if len(df) < 2:

@@ -7,6 +7,7 @@
 watchlist = ["SPY", "QQQ", "AAPL", "MSFT", "NVDA", "AMZN"]
 sma_kurz = 50      # schneller gleitender Durchschnitt (Tage)
 sma_lang = 200     # langsamer gleitender Durchschnitt (Tage)
+kurztrend_hinweis = false  # true = Zusatz-Hinweise (55-Tage-Hoch/20-Tage-Tief) für [beobachten]
 historie = "5y"    # wie viele Jahre Kurse geladen werden
 gebuehr_prozent = 0.25  # Kosten pro Kauf/Verkauf im Backtest
 
