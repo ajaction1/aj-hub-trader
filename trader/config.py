@@ -5,13 +5,18 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .bestand import Bestand, waehrung
+
 
 @dataclass
 class Config:
     watchlist: list[str]
+    watch_only: dict[str, str] = field(default_factory=dict)  # Kürzel -> Name, nie gehandelt
+    bestand: dict[str, Bestand] = field(default_factory=dict)  # Kürzel -> eigener Bestand
     fast: int = 50
     slow: int = 200
     history: str = "5y"
+    kurztrend: bool = False  # Zusatz-Hinweise für nur beobachtete Werte
     fee_pct: float = 0.25
     data_source: str = "auto"
     ntfy_topic: str = ""
@@ -25,6 +30,26 @@ class Config:
     extra: dict = field(default_factory=dict)
 
 
+def lese_beobachten(raw: dict) -> tuple[dict[str, str], dict[str, Bestand]]:
+    """[beobachten]: "KÜRZEL" = "Name" oder { name = "...", stueck = 3, kaufkurs = 12.34 }."""
+    namen, bestand = {}, {}
+    for sym, wert in raw.items():
+        sym = sym.strip().upper()
+        if not isinstance(wert, dict):
+            namen[sym] = str(wert).strip()
+            continue
+        namen[sym] = str(wert.get("name", "")).strip()
+        if "stueck" not in wert and "kaufkurs" not in wert:
+            continue
+        b = Bestand(float(wert.get("stueck", 0)), float(wert.get("kaufkurs", 0)))
+        if b.stueck <= 0 or b.kaufkurs <= 0:
+            raise ValueError(f"[beobachten] {sym}: stueck und kaufkurs müssen beide größer als 0 sein.")
+        if waehrung(sym) is None:
+            raise ValueError(f"[beobachten] {sym}: Währung dieser Börse unbekannt, Bestand geht dafür nicht.")
+        bestand[sym] = b
+    return namen, bestand
+
+
 def load_config(path: str | Path = "config.toml") -> Config:
     path = Path(path)
     if not path.exists():
@@ -36,10 +61,14 @@ def load_config(path: str | Path = "config.toml") -> Config:
     n = raw.get("nachrichten", {})
     p = raw.get("spielgeld", {})
     d = raw.get("daten", {})
+    namen, bestand = lese_beobachten(raw.get("beobachten", {}))
     cfg = Config(
         watchlist=[t.strip().upper() for t in s.get("watchlist", []) if t.strip()],
+        watch_only=namen,
+        bestand=bestand,
         fast=int(s.get("sma_kurz", 50)),
         slow=int(s.get("sma_lang", 200)),
+        kurztrend=bool(s.get("kurztrend_hinweis", False)),
         history=str(s.get("historie", "5y")),
         fee_pct=float(s.get("gebuehr_prozent", 0.25)),
         data_source=str(d.get("quelle", "auto")).strip().lower(),
@@ -54,6 +83,9 @@ def load_config(path: str | Path = "config.toml") -> Config:
     )
     if not cfg.watchlist:
         raise ValueError("Die watchlist in config.toml ist leer.")
+    doppelt = [sym for sym in cfg.watch_only if sym in cfg.watchlist]
+    if doppelt:
+        raise ValueError(f"{', '.join(doppelt)} steht in watchlist und in [beobachten] – bitte nur einmal eintragen.")
     if cfg.fast >= cfg.slow:
         raise ValueError("sma_kurz muss kleiner als sma_lang sein.")
     if "HIER-EIGENES-THEMA" in cfg.ntfy_topic:

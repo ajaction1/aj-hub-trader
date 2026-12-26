@@ -12,6 +12,19 @@ from dataclasses import dataclass
 import pandas as pd
 
 
+def preis(x: float) -> str:
+    """Zwei Nachkommastellen, bei Werten unter 1 vier (sonst stünde bei 0.031 nur 0.03)."""
+    return f"{x:.4f}" if abs(x) < 1 else f"{x:.2f}"
+
+
+class ZuWenigKurse(ValueError):
+    """Der Wert hat noch nicht genug Handelstage für den langen Durchschnitt."""
+
+    def __init__(self, symbol: str, vorhanden: int, noetig: int):
+        super().__init__(f"{symbol}: zu wenige Kursdaten ({vorhanden} Tage, mindestens {noetig} nötig)")
+        self.vorhanden, self.noetig = vorhanden, noetig
+
+
 @dataclass
 class Signal:
     symbol: str
@@ -21,11 +34,16 @@ class Signal:
     fast: float
     slow: float
     in_market: bool  # True = Strategie möchte investiert sein
+    name: str = ""   # Klartext-Name, z. B. "Rheinmetall"
+
+    @property
+    def label(self) -> str:
+        return f"{self.name} ({self.symbol})" if self.name else self.symbol
 
     def text(self) -> str:
         return (
-            f"{self.action}: {self.symbol} zu {self.price:.2f} "
-            f"(Stand {self.date}, SMA kurz {self.fast:.2f} / lang {self.slow:.2f})"
+            f"{self.action}: {self.label} zu {preis(self.price)} "
+            f"(Stand {self.date}, SMA kurz {preis(self.fast)} / lang {preis(self.slow)})"
         )
 
 
@@ -41,12 +59,24 @@ def add_indicators(prices: pd.Series, fast: int, slow: int) -> pd.DataFrame:
     return df
 
 
+def kurztrend(prices: pd.Series, hoch: int = 55, tief: int = 20) -> pd.Series | None:
+    """Schnelle Zusatzregel: True ab einem neuen 55-Tage-Hoch, False ab einem neuen 20-Tage-Tief.
+
+    Verglichen wird mit den Tagen davor, gleich hohe Kurse zählen nicht als neu.
+    None, wenn es noch zu wenige Kurse gibt.
+    """
+    if len(prices) <= hoch:
+        return None
+    ereignis = pd.Series(float("nan"), index=prices.index)
+    ereignis[prices < prices.rolling(tief).min().shift(1)] = 0.0
+    ereignis[prices > prices.rolling(hoch).max().shift(1)] = 1.0
+    return ereignis.ffill().fillna(0.0).astype(bool)
+
+
 def latest_signal(symbol: str, prices: pd.Series, fast: int, slow: int) -> Signal:
     df = add_indicators(prices, fast, slow).dropna()
     if len(df) < 2:
-        raise ValueError(
-            f"{symbol}: zu wenige Kursdaten ({len(prices)} Tage, mindestens {slow + 1} nötig)"
-        )
+        raise ZuWenigKurse(symbol, len(prices), slow + 1)
     today, yesterday = df.iloc[-1], df.iloc[-2]
     if today["position"] == 1 and yesterday["position"] == 0:
         action = "KAUFEN"
