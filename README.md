@@ -112,6 +112,27 @@ Beim **ersten** `check` merkt sich der Bot nur den Ausgangsstand und meldet ihn.
 Danach meldet er sich nur, wenn sich bei einem Wert etwas ändert. Fällt ein Lauf
 aus, geht kein Signal verloren.
 
+## Daytrading-Backtest
+
+`werkzeuge/daytrading_backtest.py` prüft mit alten Minutenkursen, ob eine einfache Daytrading-Regel
+nach Kosten etwas übrig lässt. Es rechnet nur: keine Orders, keine Nachrichten, und der tägliche
+Bot bleibt unberührt.
+
+Regel (höchstens ein Trade je Tag und Wert, nur auf steigende Kurse):
+
+- Die Spanne ist das Hoch und Tief der ersten 30 Handelsminuten.
+- **Kaufen**, wenn danach eine Minute über dem Hoch schließt, zum Kurs der nächsten Minute.
+- **Verkaufen** am Tief der Spanne (Stop-Loss), sonst 5 Minuten vor Börsenschluss.
+
+```bash
+python werkzeuge/daytrading_backtest.py                     # SPY und QQQ, 5 Jahre
+python werkzeuge/daytrading_backtest.py --zeitraum 1y --werte AAPL --kosten 0.05
+```
+
+Nötig sind die Alpaca-Schlüssel in `[spielgeld]`, der Gratis-Zugang reicht. `--kosten` steht für Spread
+und Slippage je Kauf und je Verkauf in Prozent (Standard 0,02). Der erste Lauf lädt die Kurse und dauert
+länger, danach liegen fertige Monate in `minutendaten/`.
+
 ## Automatisch jeden Abend laufen lassen
 
 Die US-Börse schließt um 22:00 Uhr deutscher Zeit. Mit einem Lauf um 22:30 Uhr
@@ -142,4 +163,7 @@ Achte darauf, dass dein Server auf die Zeitzone Europe/Berlin eingestellt ist
 | `trader/bestand.py` | Rechnung zu deinem echten Bestand (kein Handel) |
 | `trader/paper.py` | Der Spielgeld-Handel (nur Papierkonto) |
 | `trader/notify.py` | Die Push-Nachrichten |
+| `trader/daytrading.py` | Daytrading-Regel und Auswertung (nur Backtest) |
+| `trader/minuten.py` | Minutenkurse von Alpaca (nur Backtest) |
+| `werkzeuge/daytrading_backtest.py` | Startet den Daytrading-Backtest |
 | `tests/` | Automatische Tests (`python -m pytest`) |

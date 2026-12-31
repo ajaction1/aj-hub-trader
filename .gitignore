@@ -4,3 +4,4 @@ trader.log
 .venv/
 __pycache__/
 .pytest_cache/
+minutendaten/
